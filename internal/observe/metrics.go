@@ -22,6 +22,9 @@ type Metrics struct {
 	ChannelOffset   *prometheus.GaugeVec
 	ChannelActive   *prometheus.CounterVec
 	SignalSNR       *prometheus.HistogramVec
+	SignalPower     *prometheus.HistogramVec
+	SignalOffset    *prometheus.HistogramVec
+	IdlePower       *prometheus.HistogramVec
 	DecoderMessages *prometheus.CounterVec
 	DecoderEvents   *prometheus.CounterVec
 	QueueDepth      *prometheus.GaugeVec
@@ -70,6 +73,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		SignalSNR: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "pagewire_channel_signal_snr_db", Help: "Mean SNR of each transmission (squelch open to close) in dB.",
 			Buckets: prometheus.LinearBuckets(0, 3, 15)}, []string{"channel"}),
+		SignalPower: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "pagewire_channel_signal_power_dbfs", Help: "Mean channel power of each transmission in dBFS.",
+			Buckets: prometheus.LinearBuckets(-90, 3, 31)}, []string{"channel"}),
+		SignalOffset: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "pagewire_channel_signal_offset_hz", Help: "Mean carrier offset of each transmission in Hz.",
+			Buckets: prometheus.LinearBuckets(-5000, 250, 41)}, []string{"channel"}),
+		IdlePower: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "pagewire_channel_idle_power_dbfs", Help: "Channel power of every block while the squelch is closed, in dBFS; its mean is the noise floor.",
+			Buckets: prometheus.LinearBuckets(-90, 3, 31)}, []string{"channel"}),
 		DecoderMessages: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "pagewire_decoder_messages_total", Help: "Decoded messages."}, []string{"channel", "protocol", "kind"}),
 		DecoderEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -88,7 +100,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "pagewire_sink_healthy", Help: "1 while the last delivery or check of the target succeeded."}, []string{"target"}),
 	}
 	reg.MustRegister(m.SourceInfo, m.SourceUp, m.SourceRestarts, m.IQBlocks, m.IQDropped, m.IQClipping, m.IQSamples, m.IQClipped, m.PipelineLoad, m.PipelineBusy,
-		m.ChannelRSSI, m.ChannelNoise, m.ChannelSNR, m.ChannelGate, m.ChannelOffset, m.ChannelActive, m.SignalSNR, m.DecoderMessages, m.DecoderEvents,
+		m.ChannelRSSI, m.ChannelNoise, m.ChannelSNR, m.ChannelGate, m.ChannelOffset, m.ChannelActive, m.SignalSNR, m.SignalPower, m.SignalOffset, m.IdlePower, m.DecoderMessages, m.DecoderEvents,
 		m.QueueDepth, m.QueueDead, m.QueueDropped, m.SinkDeliveries, m.SinkLatency, m.SinkHealthy)
 	return m
 }

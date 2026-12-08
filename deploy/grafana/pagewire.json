@@ -352,7 +352,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "none",
         "graphMode": "none",
         "textMode": "auto",
         "justifyMode": "center"
@@ -634,8 +634,8 @@
     {
       "id": 20,
       "type": "timeseries",
-      "title": "Power and noise floor",
-      "description": "Channel power (RSSI, highest scrape per step) against the learnt idle noise floor, dBFS. Scrapes only sample single blocks; use the SNR panel for transmissions.",
+      "title": "Signal and noise level",
+      "description": "Points: mean power of the transmissions in each interval. Lines: noise level (mean power of all idle blocks) and its 90th percentile, which rises with interference that stays below the squelch. dBFS.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -652,8 +652,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time(pagewire_channel_rssi_dbfs{instance=~\"$instance\", channel=~\"$channel\"}[$__interval])",
-          "legendFormat": "{{instance}} {{channel}} power",
+          "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{channel}} signal",
           "refId": "A",
           "range": true,
           "instant": false
@@ -663,9 +663,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "pagewire_channel_noise_dbfs{instance=~\"$instance\", channel=~\"$channel\"}",
+          "expr": "sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
           "legendFormat": "{{instance}} {{channel}} noise",
           "refId": "B",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le, instance, channel) (increase(pagewire_channel_idle_power_dbfs_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+          "legendFormat": "{{instance}} {{channel}} noise p90",
+          "refId": "C",
           "range": true,
           "instant": false
         }
@@ -675,19 +686,45 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "dB",
+          "unit": "suffix: dBFS",
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false
-          }
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 1
         },
         "overrides": [
           {
             "matcher": {
               "id": "byRegexp",
-              "options": ".*noise"
+              "options": ".* signal"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* noise p90"
             },
             "properties": [
               {
@@ -695,10 +732,14 @@
                 "value": {
                   "fill": "dash",
                   "dash": [
-                    10,
-                    10
+                    6,
+                    6
                   ]
                 }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
               }
             ]
           }
@@ -720,7 +761,7 @@
       "id": 25,
       "type": "timeseries",
       "title": "Messages per channel",
-      "description": "Decoded messages per minute, stacked.",
+      "description": "Decoded messages per interval, stacked by channel.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -737,7 +778,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, channel) (rate(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 60",
+          "expr": "sum by (instance, channel) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__interval]))",
           "legendFormat": "{{instance}} {{channel}}",
           "refId": "A",
           "range": true,
@@ -751,15 +792,22 @@
           },
           "unit": "short",
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 40,
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "normal",
               "group": "A"
             }
-          }
+          },
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       },
@@ -775,7 +823,8 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "1m"
     },
     {
       "id": 22,
@@ -811,13 +860,18 @@
             "mode": "palette-classic"
           },
           "unit": "percentunit",
-          "min": 0,
           "custom": {
+            "drawStyle": "line",
             "lineWidth": 1,
-            "fillOpacity": 8,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": false
-          }
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "min": 0
         },
         "overrides": []
       },
@@ -836,8 +890,8 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Uncorrectable / invalid ratio",
-      "description": "Share of uncorrectable and invalid-frame events relative to decoded messages.",
+      "title": "Decode errors",
+      "description": "POCSAG: uncorrectable words per sync phase beyond the two that end every phase, i.e. words where a page broke. Other protocols: invalid frames per decoded message.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -854,9 +908,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=~\"uncorrectable|invalid_frame\"}[$__rate_interval])) / clamp_min(sum by (instance, channel) (rate(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])), 1/60)",
-          "legendFormat": "{{instance}} {{channel}}",
+          "expr": "clamp_min((sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"uncorrectable\"}[$__rate_interval])) - 2 * sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_lost\"}[$__rate_interval]))) / sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval])), 0)",
+          "legendFormat": "{{instance}} {{channel}} broken words / sync phase",
           "refId": "A",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"invalid_frame\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{channel}} invalid frames / message",
+          "refId": "B",
           "range": true,
           "instant": false
         }
@@ -866,14 +931,20 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "percentunit",
-          "min": 0,
+          "unit": "short",
           "custom": {
+            "drawStyle": "line",
             "lineWidth": 1,
-            "fillOpacity": 8,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": false
-          }
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "min": 0,
+          "decimals": 2
         },
         "overrides": []
       },
@@ -989,7 +1060,7 @@
       "id": 18,
       "type": "timeseries",
       "title": "Pipeline load",
-      "description": "Processing time over real time: mean over the interval and the worst sampled block. 1.0 = no headroom left.",
+      "description": "Processing time over real time: mean over the interval and the worst sampled block (dashed). 100 % = no headroom left.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1030,6 +1101,21 @@
             "mode": "palette-classic"
           },
           "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "axisSoftMax": 1
+          },
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -1047,18 +1133,32 @@
                 "value": 0.9
               }
             ]
-          },
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false,
-            "thresholdsStyle": {
-              "mode": "line"
-            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* worst block"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1076,7 +1176,7 @@
       "id": 17,
       "type": "timeseries",
       "title": "IQ clipping",
-      "description": "Share of ADC values at full scale (mean over the interval) and the worst sampled block. Persistent clipping means too much gain.",
+      "description": "Share of ADC values at full scale: mean over the interval and the worst sampled block (dashed). Persistent clipping means too much gain.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1117,6 +1217,21 @@
             "mode": "palette-classic"
           },
           "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "axisSoftMax": 0.012
+          },
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -1134,18 +1249,32 @@
                 "value": 0.01
               }
             ]
-          },
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false,
-            "thresholdsStyle": {
-              "mode": "line"
-            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* worst block"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1259,7 +1388,7 @@
       "id": 38,
       "type": "timeseries",
       "title": "Deliveries by outcome",
-      "description": "Delivery attempts per minute by outcome.",
+      "description": "Delivery attempts per interval by outcome, stacked.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1276,7 +1405,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (rate(pagewire_sink_deliveries_total{instance=~\"$instance\", target=~\"$target\"}[$__rate_interval])) * 60",
+          "expr": "sum by (outcome) (increase(pagewire_sink_deliveries_total{instance=~\"$instance\", target=~\"$target\"}[$__interval]))",
           "legendFormat": "{{outcome}}",
           "refId": "A",
           "range": true,
@@ -1290,15 +1419,22 @@
           },
           "unit": "short",
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 40,
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "linear"
+            },
             "stacking": {
               "mode": "normal",
               "group": "A"
             }
-          }
+          },
+          "min": 0,
+          "decimals": 0
         },
         "overrides": [
           {
@@ -1410,21 +1546,24 @@
       },
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "sum"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "1m"
     },
     {
       "id": 40,
       "type": "timeseries",
       "title": "Delivery latency",
-      "description": "Duration of delivery attempts, p50 / p95 / p99.",
+      "description": "Duration of delivery attempts: median, 95th and 99th percentile (dashed). Logarithmic axis.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1476,15 +1615,55 @@
             "mode": "palette-classic"
           },
           "unit": "s",
-          "min": 0,
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": false
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "scaleDistribution": {
+              "type": "log",
+              "log": 10
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p95.*|.*0\\.95.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*p99.*|.*0\\.99.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    6
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -1502,7 +1681,7 @@
       "id": 33,
       "type": "timeseries",
       "title": "Queue depth",
-      "description": "Messages waiting for delivery.",
+      "description": "Messages waiting for delivery (highest scrape per interval).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1519,7 +1698,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "pagewire_queue_depth{instance=~\"$instance\", target=~\"$target\"}",
+          "expr": "max_over_time(pagewire_queue_depth{instance=~\"$instance\", target=~\"$target\"}[$__interval])",
           "legendFormat": "{{instance}} {{target}}",
           "refId": "A",
           "range": true,
@@ -1532,13 +1711,19 @@
             "mode": "palette-classic"
           },
           "unit": "short",
-          "min": 0,
           "custom": {
+            "drawStyle": "line",
             "lineWidth": 1,
-            "fillOpacity": 8,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": false
-          }
+            "spanNulls": false,
+            "lineInterpolation": "stepAfter",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       },
@@ -1645,14 +1830,14 @@
           "id": 14,
           "type": "timeseries",
           "title": "Source restarts",
-          "description": "Reopens after a failure (USB disconnect, stall).",
+          "description": "Reopens after a failure per interval.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 8,
-            "y": 38,
+            "x": 0,
+            "y": 44,
             "w": 8,
             "h": 7
           },
@@ -1662,7 +1847,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "increase(pagewire_source_restarts_total{instance=~\"$instance\", source=~\"$source\"}[$__rate_interval])",
+              "expr": "increase(pagewire_source_restarts_total{instance=~\"$instance\", source=~\"$source\"}[$__interval])",
               "legendFormat": "{{instance}} {{source}}",
               "refId": "A",
               "range": true,
@@ -1675,14 +1860,23 @@
                 "mode": "palette-classic"
               },
               "unit": "short",
-              "decimals": 0,
               "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 60,
+                "drawStyle": "bars",
+                "lineWidth": 0,
+                "fillOpacity": 80,
                 "showPoints": "never",
                 "spanNulls": false,
-                "drawStyle": "bars"
-              }
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "min": 0,
+              "decimals": 0
             },
             "overrides": []
           },
@@ -1696,20 +1890,21 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 15,
           "type": "timeseries",
           "title": "IQ blocks per second",
-          "description": "Blocks received from the source; a flat line means the stream stalled.",
+          "description": "Blocks received; should stay flat at the source's nominal rate.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 16,
-            "y": 38,
+            "x": 8,
+            "y": 44,
             "w": 8,
             "h": 7
           },
@@ -1733,11 +1928,17 @@
               },
               "unit": "ops",
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 0,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0
             },
             "overrides": []
           },
@@ -1757,14 +1958,14 @@
           "id": 16,
           "type": "timeseries",
           "title": "Dropped IQ blocks",
-          "description": "Blocks dropped because processing fell behind. Should stay at zero.",
+          "description": "Blocks dropped per interval because processing fell behind.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 0,
-            "y": 45,
+            "x": 16,
+            "y": 44,
             "w": 8,
             "h": 7
           },
@@ -1774,7 +1975,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "rate(pagewire_iq_dropped_blocks_total{instance=~\"$instance\", source=~\"$source\"}[$__rate_interval])",
+              "expr": "increase(pagewire_iq_dropped_blocks_total{instance=~\"$instance\", source=~\"$source\"}[$__interval])",
               "legendFormat": "{{instance}} {{source}}",
               "refId": "A",
               "range": true,
@@ -1786,29 +1987,24 @@
               "color": {
                 "mode": "palette-classic"
               },
-              "unit": "ops",
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "green",
-                    "value": null
-                  },
-                  {
-                    "color": "red",
-                    "value": 0.0001
-                  }
-                ]
-              },
+              "unit": "short",
               "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 8,
+                "drawStyle": "bars",
+                "lineWidth": 0,
+                "fillOpacity": 80,
                 "showPoints": "never",
                 "spanNulls": false,
-                "thresholdsStyle": {
-                  "mode": "line"
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
                 }
-              }
+              },
+              "min": 0,
+              "decimals": 0
             },
             "overrides": []
           },
@@ -1822,20 +2018,21 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 21,
           "type": "timeseries",
           "title": "SNR per transmission",
-          "description": "Mean SNR of the transmissions in each interval (squelch open to close) and the 10th percentile. No points while the channel is idle.",
+          "description": "Mean SNR of the transmissions in each interval. No points while the channel is idle.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 8,
-            "y": 45,
+            "x": 0,
+            "y": 51,
             "w": 8,
             "h": 7
           },
@@ -1846,19 +2043,8 @@
                 "uid": "${datasource}"
               },
               "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
-              "legendFormat": "{{instance}} {{channel}} mean",
+              "legendFormat": "{{instance}} {{channel}}",
               "refId": "A",
-              "range": true,
-              "instant": false
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${datasource}"
-              },
-              "expr": "histogram_quantile(0.1, sum by (le, instance, channel) (increase(pagewire_channel_signal_snr_db_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
-              "legendFormat": "{{instance}} {{channel}} p10",
-              "refId": "B",
               "range": true,
               "instant": false
             }
@@ -1870,12 +2056,19 @@
               },
               "unit": "dB",
               "custom": {
+                "drawStyle": "points",
                 "lineWidth": 1,
                 "fillOpacity": 0,
                 "showPoints": "always",
-                "pointSize": 4,
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "pointSize": 5,
+                "axisSoftMin": 0
+              },
+              "decimals": 1
             },
             "overrides": []
           },
@@ -1895,14 +2088,14 @@
           "id": 23,
           "type": "timeseries",
           "title": "Carrier offset",
-          "description": "Estimated carrier offset of the last active block. Drift indicates a PPM error; see calibrate.",
+          "description": "Mean carrier offset of the transmissions in each interval. A slow drift follows the tuner's temperature.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 16,
-            "y": 45,
+            "x": 8,
+            "y": 51,
             "w": 8,
             "h": 7
           },
@@ -1912,7 +2105,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "pagewire_channel_freq_offset_hz{instance=~\"$instance\", channel=~\"$channel\"}",
+              "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_offset_hz_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_offset_hz_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
               "legendFormat": "{{instance}} {{channel}}",
               "refId": "A",
               "range": true,
@@ -1926,13 +2119,113 @@
               },
               "unit": "hertz",
               "custom": {
+                "drawStyle": "points",
                 "lineWidth": 1,
-                "fillOpacity": 8,
-                "showPoints": "never",
-                "spanNulls": false
-              }
+                "fillOpacity": 0,
+                "showPoints": "always",
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "pointSize": 5,
+                "axisSoftMin": 0
+              },
+              "decimals": 0
             },
             "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "calcs": []
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 29,
+          "type": "timeseries",
+          "title": "Transmissions vs. sync phases",
+          "description": "Transmissions (squelch open to close) and decoder sync phases per minute. Fewer sync phases than transmissions: signals the decoder could not lock onto, or other traffic on the channel. More: sync was lost and regained within transmissions.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 51,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "sum by (instance, channel) (rate(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 60",
+              "legendFormat": "{{instance}} {{channel}} transmissions",
+              "refId": "A",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "sum by (instance, channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval])) * 60",
+              "legendFormat": "{{instance}} {{channel}} sync phases",
+              "refId": "B",
+              "range": true,
+              "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "axisLabel": "per minute"
+              },
+              "min": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* sync phases"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        6,
+                        6
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "legend": {
@@ -1950,14 +2243,14 @@
           "id": 26,
           "type": "timeseries",
           "title": "Messages per protocol and kind",
-          "description": "Decoded messages per minute by protocol and message kind.",
+          "description": "Decoded messages per interval, stacked.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
             "x": 0,
-            "y": 52,
+            "y": 58,
             "w": 8,
             "h": 7
           },
@@ -1967,8 +2260,8 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (protocol, kind) (rate(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 60",
-              "legendFormat": "{{protocol}} / {{kind}}",
+              "expr": "sum by (protocol, kind) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__interval]))",
+              "legendFormat": "{{protocol}} {{kind}}",
               "refId": "A",
               "range": true,
               "instant": false
@@ -1981,42 +2274,52 @@
               },
               "unit": "short",
               "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 40,
+                "drawStyle": "bars",
+                "lineWidth": 0,
+                "fillOpacity": 80,
                 "showPoints": "never",
                 "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
                 "stacking": {
                   "mode": "normal",
                   "group": "A"
                 }
-              }
+              },
+              "min": 0,
+              "decimals": 0
             },
             "overrides": []
           },
           "options": {
             "legend": {
-              "displayMode": "list",
+              "displayMode": "table",
               "placement": "bottom",
-              "calcs": []
+              "calcs": [
+                "sum"
+              ]
             },
             "tooltip": {
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 27,
           "type": "timeseries",
           "title": "Decoder events",
-          "description": "Sync and error-correction events per minute.",
+          "description": "Decoder events per minute. Logarithmic axis: the event kinds differ by orders of magnitude.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
             "x": 8,
-            "y": 52,
+            "y": 58,
             "w": 8,
             "h": 7
           },
@@ -2040,76 +2343,17 @@
               },
               "unit": "short",
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 0,
                 "showPoints": "never",
-                "spanNulls": false
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "calcs": []
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          }
-        },
-        {
-          "id": 29,
-          "type": "timeseries",
-          "title": "Sync acquired vs. lost",
-          "description": "Frequent sync loss with few messages points to a weak or noisy signal.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "gridPos": {
-            "x": 16,
-            "y": 52,
-            "w": 8,
-            "h": 7
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${datasource}"
-              },
-              "expr": "sum by (channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval])) * 60",
-              "legendFormat": "{{channel}} acquired",
-              "refId": "A",
-              "range": true,
-              "instant": false
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "${datasource}"
-              },
-              "expr": "sum by (channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_lost\"}[$__rate_interval])) * 60",
-              "legendFormat": "{{channel}} lost",
-              "refId": "B",
-              "range": true,
-              "instant": false
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "mode": "palette-classic"
-              },
-              "unit": "short",
-              "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 8,
-                "showPoints": "never",
-                "spanNulls": false
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "log",
+                  "log": 10
+                },
+                "axisLabel": "per minute"
               }
             },
             "overrides": []
@@ -2129,15 +2373,15 @@
         {
           "id": 30,
           "type": "timeseries",
-          "title": "Bits corrected",
-          "description": "Error-correction work per minute; a rising trend precedes uncorrectable frames.",
+          "title": "Bits corrected per sync phase",
+          "description": "BCH-corrected bits per decoder sync phase; independent of the amount of traffic.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
           "gridPos": {
-            "x": 0,
-            "y": 59,
+            "x": 16,
+            "y": 58,
             "w": 8,
             "h": 7
           },
@@ -2147,7 +2391,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (instance, channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"bits_corrected\"}[$__rate_interval])) * 60",
+              "expr": "sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"bits_corrected\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval]))",
               "legendFormat": "{{instance}} {{channel}}",
               "refId": "A",
               "range": true,
@@ -2161,11 +2405,18 @@
               },
               "unit": "short",
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 10,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0,
+              "decimals": 1
             },
             "overrides": []
           },
@@ -2199,7 +2450,7 @@
           "id": 34,
           "type": "timeseries",
           "title": "Dead letters",
-          "description": "Messages that exhausted their attempts; they need manual attention (queue CLI).",
+          "description": "Messages that exhausted their delivery attempts.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2229,7 +2480,22 @@
                 "mode": "palette-classic"
               },
               "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 1,
+                "fillOpacity": 0,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "stepAfter",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "thresholdsStyle": {
+                  "mode": "dashed"
+                }
+              },
               "min": 0,
+              "decimals": 0,
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
@@ -2242,15 +2508,6 @@
                     "value": 1
                   }
                 ]
-              },
-              "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 8,
-                "showPoints": "never",
-                "spanNulls": false,
-                "thresholdsStyle": {
-                  "mode": "line"
-                }
               }
             },
             "overrides": []
@@ -2271,7 +2528,7 @@
           "id": 35,
           "type": "timeseries",
           "title": "Queue overflow drops",
-          "description": "Messages discarded because the queue bound was exceeded (data loss).",
+          "description": "Messages discarded per interval because the queue bound was exceeded.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2288,7 +2545,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "increase(pagewire_queue_dropped_total{instance=~\"$instance\", target=~\"$target\"}[$__rate_interval])",
+              "expr": "increase(pagewire_queue_dropped_total{instance=~\"$instance\", target=~\"$target\"}[$__interval])",
               "legendFormat": "{{instance}} {{target}}",
               "refId": "A",
               "range": true,
@@ -2301,14 +2558,23 @@
                 "mode": "palette-classic"
               },
               "unit": "short",
-              "decimals": 0,
               "custom": {
-                "lineWidth": 1,
-                "fillOpacity": 60,
+                "drawStyle": "bars",
+                "lineWidth": 0,
+                "fillOpacity": 80,
                 "showPoints": "never",
                 "spanNulls": false,
-                "drawStyle": "bars"
-              }
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "min": 0,
+              "decimals": 0
             },
             "overrides": []
           },
@@ -2322,7 +2588,8 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 39,
@@ -2358,14 +2625,19 @@
                 "mode": "palette-classic"
               },
               "unit": "percentunit",
-              "min": 0,
-              "max": 1,
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 10,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "axisSoftMax": 0.05
+              },
+              "min": 0
             },
             "overrides": []
           },
@@ -2402,7 +2674,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (le) (increase(pagewire_sink_latency_seconds_bucket{instance=~\"$instance\", target=~\"$target\"}[$__rate_interval]))",
+              "expr": "sum by (le) (increase(pagewire_sink_latency_seconds_bucket{instance=~\"$instance\", target=~\"$target\"}[$__interval]))",
               "legendFormat": "{{le}}",
               "format": "heatmap",
               "range": true,
@@ -2421,7 +2693,7 @@
           "options": {
             "calculate": false,
             "color": {
-              "scheme": "Spectral",
+              "scheme": "Oranges",
               "mode": "scheme",
               "fill": "dark-orange",
               "scale": "exponential",
@@ -2439,13 +2711,14 @@
             "tooltip": {
               "show": true
             }
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 43,
           "type": "timeseries",
           "title": "CPU",
-          "description": "CPU seconds per second (1.0 = one full core).",
+          "description": "CPU time per second; 100 % = one core.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2474,14 +2747,19 @@
               "color": {
                 "mode": "palette-classic"
               },
-              "unit": "short",
-              "min": 0,
+              "unit": "percentunit",
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 10,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0
             },
             "overrides": []
           },
@@ -2542,13 +2820,18 @@
                 "mode": "palette-classic"
               },
               "unit": "bytes",
-              "min": 0,
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 0,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0
             },
             "overrides": []
           },
@@ -2609,13 +2892,19 @@
                 "mode": "palette-classic"
               },
               "unit": "short",
-              "min": 0,
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 0,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0,
+              "decimals": 0
             },
             "overrides": []
           },
@@ -2634,8 +2923,8 @@
         {
           "id": 46,
           "type": "timeseries",
-          "title": "GC and open files",
-          "description": "GC pause time per second and open file descriptors.",
+          "title": "GC pause time",
+          "description": "Share of time the Go runtime spent in garbage-collection pauses.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2657,15 +2946,65 @@
               "refId": "A",
               "range": true,
               "instant": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "unit": "percentunit",
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 1,
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0
             },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "calcs": []
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 47,
+          "type": "timeseries",
+          "title": "Open files",
+          "description": "File descriptors held by the process.",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "x": 16,
+            "y": 53,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
             {
               "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
               "expr": "process_open_fds{instance=~\"$instance\"}",
-              "legendFormat": "{{instance}} open fds",
-              "refId": "B",
+              "legendFormat": "{{instance}}",
+              "refId": "A",
               "range": true,
               "instant": false
             }
@@ -2676,32 +3015,21 @@
                 "mode": "palette-classic"
               },
               "unit": "short",
-              "min": 0,
               "custom": {
+                "drawStyle": "line",
                 "lineWidth": 1,
-                "fillOpacity": 8,
+                "fillOpacity": 0,
                 "showPoints": "never",
-                "spanNulls": false
-              }
+                "spanNulls": false,
+                "lineInterpolation": "stepAfter",
+                "scaleDistribution": {
+                  "type": "linear"
+                }
+              },
+              "min": 0,
+              "decimals": 0
             },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byRegexp",
-                  "options": ".*GC time"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "s"
-                  },
-                  {
-                    "id": "custom.axisPlacement",
-                    "value": "right"
-                  }
-                ]
-              }
-            ]
+            "overrides": []
           },
           "options": {
             "legend": {
