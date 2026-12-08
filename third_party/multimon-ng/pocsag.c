@@ -735,7 +735,15 @@ static void do_one_bit(struct demod_state *s, uint32_t rx_data)
         if(s->l2.pocsag.state == SYNC)
             s->l2.pocsag.state = ADDRESS; // We're in sync, move on.
 
-        if(pocsag_brute_repair(&s->l2.pocsag, &rx_data))
+        struct l2_state_pocsag *rx = &s->l2.pocsag;
+        uint32_t c1 = rx->pocsag_corrected_1bit_error_count;
+        uint32_t c2 = rx->pocsag_corrected_2bit_error_count;
+        uint32_t uc = rx->pocsag_uncorrected_error_count;
+        int repair_failed = pocsag_brute_repair(rx, &rx_data);
+        rx->pagewire_synced_corrected_1bit += rx->pocsag_corrected_1bit_error_count - c1;
+        rx->pagewire_synced_corrected_2bit += rx->pocsag_corrected_2bit_error_count - c2;
+        rx->pagewire_synced_uncorrected += rx->pocsag_uncorrected_error_count - uc;
+        if(repair_failed)
         {
             // Arbitration lost
             if(s->l2.pocsag.state != LOST_SYNC)

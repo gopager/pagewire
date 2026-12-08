@@ -218,4 +218,7 @@ void pagewire_pocsag_stats(struct pagewire_decoder *d, uint32_t out[PAGEWIRE_POC
 	out[6] = p->pocsag_bits_processed_while_synced;
 	out[7] = p->pocsag_bits_processed_while_not_synced;
 	out[8] = (p->state & 64) ? 1u : 0u;
+	out[9] = p->pagewire_synced_corrected_1bit;
+	out[10] = p->pagewire_synced_corrected_2bit;
+	out[11] = p->pagewire_synced_uncorrected;
 }

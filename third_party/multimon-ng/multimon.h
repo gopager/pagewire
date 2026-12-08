@@ -146,6 +146,11 @@ struct demod_state {
             uint32_t pocsag_total_bits_received;
             uint32_t pocsag_bits_processed_while_synced;
             uint32_t pocsag_bits_processed_while_not_synced;
+            /* pagewire: BCH results of codewords decoded while in sync;
+             * the counters above also include the sync search on noise. */
+            uint32_t pagewire_synced_corrected_1bit;
+            uint32_t pagewire_synced_corrected_2bit;
+            uint32_t pagewire_synced_uncorrected;
         } pocsag;
     } l2;
     union {
