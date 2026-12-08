@@ -13,12 +13,17 @@ stream. Labels are limited to `source`, `channel`, `protocol`, `kind`,
 | `pagewire_source_restarts_total{source}` | counter | reopens after a failure (USB disconnect, stall) |
 | `pagewire_iq_blocks_total{source}` | counter | IQ blocks received |
 | `pagewire_iq_dropped_blocks_total{source}` | counter | blocks dropped because processing fell behind |
-| `pagewire_iq_clipping_ratio{source}` | gauge | share of ADC samples at full scale |
-| `pagewire_pipeline_load_ratio{source}` | gauge | processing time per block over its real-time duration |
+| `pagewire_iq_clipping_ratio{source}` | gauge | share of ADC samples at full scale in the last block |
+| `pagewire_iq_samples_total{source}` | counter | ADC values received (two per IQ sample) |
+| `pagewire_iq_clipped_samples_total{source}` | counter | ADC values at full scale; clipping ratio = rate of this / rate of `pagewire_iq_samples_total` |
+| `pagewire_pipeline_load_ratio{source}` | gauge | processing time of the last block over its real-time duration |
+| `pagewire_pipeline_busy_seconds_total{source}` | counter | processing time; its rate is the mean load |
 | `pagewire_channel_rssi_dbfs{channel}` | gauge | channel power |
 | `pagewire_channel_noise_dbfs{channel}` | gauge | noise floor learnt while idle |
-| `pagewire_channel_snr_db{channel}` | gauge | power above the floor |
+| `pagewire_channel_snr_db{channel}` | gauge | power above the floor in the last block |
+| `pagewire_channel_signal_snr_db{channel}` | histogram | mean SNR of each transmission (squelch open to close) |
 | `pagewire_channel_gate_open{channel}` | gauge | 1 while the squelch is open |
+| `pagewire_channel_active_seconds_total{channel}` | counter | time the squelch was open; its rate is the duty cycle |
 | `pagewire_channel_freq_offset_hz{channel}` | gauge | carrier offset of the last active block |
 | `pagewire_decoder_messages_total{channel,protocol,kind}` | counter | decoded messages |
 | `pagewire_decoder_events_total{channel,protocol,event}` | counter | sync_acquired, sync_lost, bits_corrected, uncorrectable, invalid_frame |
@@ -38,6 +43,15 @@ the decoder notices the end of a transmission), and noise words that happen
 to be correctable before that add a few bits. A clean channel therefore
 shows about `2 × sync_lost` uncorrectable words; words where a page broke
 are the excess: `uncorrectable - 2 × sync_lost`.
+
+### Gauges versus counters
+
+The channel and source gauges hold the value of the last block. A channel
+processes 15 to 60 blocks per second, so a scrape samples one block out of
+hundreds: on a channel that is idle most of the time `pagewire_channel_snr_db`
+reads about 0 dB (idle power against the idle floor) and short
+transmissions, clipping bursts or load peaks fall between scrapes. For
+trends use the counters and the histogram above; they include every block.
 
 ## Grafana dashboard
 

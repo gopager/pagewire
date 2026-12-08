@@ -65,7 +65,14 @@ type Channel struct {
 	// Latest measurements, written by the processing goroutine.
 	status Status
 
+	// txSNR and txBlocks sum the SNR of the signal blocks of the current
+	// transmission, reported as its mean when the squelch closes.
+	txSNR    float64
+	txBlocks int
+
 	mRSSI, mNoise, mSNR, mGate, mOffset prometheus.Gauge
+	mActive                             prometheus.Counter
+	mSignalSNR                          prometheus.Observer
 }
 
 // Status is a snapshot of a channel's reception state.
@@ -126,6 +133,8 @@ func newChannel(cfg config.ChannelConfig, plan dsp.CapturePlan, maxIn int, m *ob
 		c.mSNR = m.ChannelSNR.WithLabelValues(cfg.Name)
 		c.mGate = m.ChannelGate.WithLabelValues(cfg.Name)
 		c.mOffset = m.ChannelOffset.WithLabelValues(cfg.Name)
+		c.mActive = m.ChannelActive.WithLabelValues(cfg.Name)
+		c.mSignalSNR = m.SignalSNR.WithLabelValues(cfg.Name)
 	}
 	return c, nil
 }
@@ -161,6 +170,7 @@ func (c *Channel) process(iq []complex64, sink AudioSink) {
 		c.status.SNRdB = c.status.RSSIdBFS - c.status.NoiseDBFS
 	}
 	c.status.GateOpen = open
+	c.trackTransmission(open, float64(len(narrow))/float64(c.Rate))
 	if c.status.Signal {
 		var mean float32
 		for _, v := range audio {
@@ -197,4 +207,27 @@ func (c *Channel) process(iq []complex64, sink AudioSink) {
 	if sink != nil {
 		sink.Audio(c, audio)
 	}
+}
+
+// trackTransmission accounts one block of blockSeconds for the active time
+// and the per-transmission SNR. Only signal blocks enter the SNR, so the
+// squelch hold time after a transmission does not dilute it.
+func (c *Channel) trackTransmission(open bool, blockSeconds float64) {
+	if open {
+		if c.mActive != nil {
+			c.mActive.Add(blockSeconds)
+		}
+		if c.status.Signal {
+			c.txSNR += c.status.SNRdB
+			c.txBlocks++
+		}
+		return
+	}
+	if c.txBlocks == 0 {
+		return
+	}
+	if c.mSignalSNR != nil {
+		c.mSignalSNR.Observe(c.txSNR / float64(c.txBlocks))
+	}
+	c.txSNR, c.txBlocks = 0, 0
 }

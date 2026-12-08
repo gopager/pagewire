@@ -171,6 +171,16 @@ func TestNoiseFloorAndGate(t *testing.T) {
 		t.Errorf("floor rose to %.1f dB during burst", DB(nf.Floor()))
 	}
 
+	// The block in which a transmission starts is often not yet flagged as
+	// signal; it must not enter the average once the next block is.
+	before := nf.Floor()
+	nf.Observe(noise, false)
+	nf.Observe(noise*1000, false)
+	nf.Observe(noise*1000, true)
+	if d := DB(nf.Floor()) - DB(before); d > 0.5 {
+		t.Errorf("start of a transmission lifted the floor by %.1f dB", d)
+	}
+
 	g := NewGate(8, 4, 3)
 	if g.Update(0) {
 		t.Error("gate should start closed")

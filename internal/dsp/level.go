@@ -5,12 +5,18 @@ import "math"
 // NoiseFloor estimates the noise power of a channel from block powers. While
 // the squelch reports no signal the estimate follows the block power with an
 // exponential average; while a signal is present it only creeps upwards very
-// slowly, so long transmissions do not lift it.
+// slowly, so long transmissions do not lift it. A noise-only block enters
+// the average one block late and only if the next block carries no signal
+// either: the block in which a transmission starts is usually not yet
+// detected as signal, and averaging it would lift the floor by many dB for
+// the whole transmission.
 type NoiseFloor struct {
-	floor float64
-	rise  float64
-	alpha float64
-	init  bool
+	floor   float64
+	rise    float64
+	alpha   float64
+	init    bool
+	pending float64
+	held    bool
 }
 
 // NewNoiseFloor returns a tracker that averages noise-only blocks with the
@@ -27,10 +33,16 @@ func (n *NoiseFloor) Observe(power float64, signal bool) float64 {
 	case !n.init:
 		n.floor, n.init = power, true
 	case !signal:
-		n.floor += n.alpha * (power - n.floor)
-	case power < n.floor:
-		n.floor = power
+		if n.held {
+			n.floor += n.alpha * (n.pending - n.floor)
+		}
+		n.pending, n.held = power, true
 	default:
+		n.held = false
+		if power < n.floor {
+			n.floor = power
+			break
+		}
 		n.floor *= n.rise
 		if n.floor > power {
 			n.floor = power
