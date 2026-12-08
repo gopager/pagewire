@@ -143,7 +143,7 @@ func (e *channelEvents) Event(ev decoder.Event) {
 		e.corrected += ev.Count
 	case decoder.EventUncorrectable:
 		name = "uncorrectable"
-		e.uncorrectable++
+		e.uncorrectable += ev.Count
 	}
 	if e.events != nil && e.channel != nil {
 		c := e.events.WithLabelValues(e.channel.Name, e.protocol, name)

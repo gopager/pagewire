@@ -121,13 +121,12 @@ func (d *POCSAG) emitStats() {
 		now[i] = uint32(cur[i])
 	}
 	if d.ev != nil {
-		// While hunting for sync the decoder runs BCH on noise, which
-		// produces meaningless corrections; only count them while synced.
-		synced := now[8] == 1 || d.prev[8] == 1
-		if bits := (now[2] - d.prev[2]) + 2*(now[3]-d.prev[3]); bits > 0 && synced {
+		// The sync search runs BCH on every bit of noise; the in-sync
+		// counters leave those attempts out.
+		if bits := (now[9] - d.prev[9]) + 2*(now[10]-d.prev[10]); bits > 0 {
 			d.ev.Event(decoder.Event{Kind: decoder.EventBitsCorrected, Count: int(bits)})
 		}
-		if n := now[4] - d.prev[4]; n > 0 && synced {
+		if n := now[11] - d.prev[11]; n > 0 {
 			d.ev.Event(decoder.Event{Kind: decoder.EventUncorrectable, Count: int(n)})
 		}
 		switch {
