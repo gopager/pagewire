@@ -26,6 +26,11 @@ library with per-instance options and structured output:
   network bookkeeping records call `pagewire_flex_json_out()`, which discards
   them. cJSON (MIT) stays compiled because the call sites still build their
   `extra` objects.
+- `pocsag.c` `do_one_bit()`: the in-sync branch additionally counts its
+  BCH results in `pagewire_synced_corrected_1bit`, `_2bit` and
+  `pagewire_synced_uncorrected` (new fields of `l2_state_pocsag` in
+  `multimon.h`), because the upstream counters also include the sync search,
+  which runs BCH on every bit of noise. Decoding is unchanged.
 - Control characters in POCSAG alphanumeric pages are passed as the raw
   bytes (the glue overrides the `<NUL>`-style entries of the charset table)
   so the host receives data, not a textual rendering of it.

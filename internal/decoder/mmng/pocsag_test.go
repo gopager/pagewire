@@ -155,6 +155,39 @@ func TestBCHCorrectionAndEvents(t *testing.T) {
 	}
 }
 
+// TestErrorCountsIgnoreSyncSearch surrounds a page with known bit errors by
+// noise. The sync search runs BCH on every noise bit; those attempts must not
+// reach the error events. What remains besides the page's own errors is the
+// end of the sync phase: two uncorrectable words end it, and noise words that
+// happen to be correctable before that add a few bits.
+func TestErrorCountsIgnoreSyncSearch(t *testing.T) {
+	bits := encode(t, testsignal.POCSAGMessage{Address: 2000, Function: 1, Text: "BCH TEST"})
+	start := 576 + 32
+	bits[start+5] ^= 1
+	bits[start+32+7] ^= 1
+	bits[start+32+20] ^= 1
+	for seed := int64(1); seed <= 10; seed++ {
+		d, s := newDec(t, "pocsag1200", &config.POCSAGOptions{Mode: "alpha", Charset: "US", Polarity: "auto"})
+		audio := testsignal.FSKAudio(bits, testsignal.POCSAGFSK(1200), 22050, 2, 2, 0.05, rand.New(rand.NewSource(seed)).Float64)
+		for i := 0; i < len(audio); i += 1470 {
+			d.Process(audio[i:min(i+1470, len(audio))])
+		}
+		counts := map[decoder.EventKind]int{}
+		for _, e := range s.events {
+			counts[e.Kind] += e.Count
+		}
+		if len(s.msgs) != 1 || counts[decoder.EventSyncLost] != 1 {
+			t.Fatalf("seed %d: %d messages, %d sync losses, want 1 each", seed, len(s.msgs), counts[decoder.EventSyncLost])
+		}
+		if c := counts[decoder.EventBitsCorrected]; c < 3 || c > 8 {
+			t.Errorf("seed %d: bits corrected = %d, want 3 plus at most a few from the sync end", seed, c)
+		}
+		if u := counts[decoder.EventUncorrectable]; u < 2 || u > 3 {
+			t.Errorf("seed %d: uncorrectable = %d, want 2-3 for one sync phase", seed, u)
+		}
+	}
+}
+
 func TestCharsetDE(t *testing.T) {
 	d, s := newDec(t, "pocsag1200", &config.POCSAGOptions{Mode: "alpha", Charset: "DE", Polarity: "auto"})
 	feed(t, d, encode(t, testsignal.POCSAGMessage{Address: 3000, Function: 3, Text: "[]{"}), 1200, false, 0)

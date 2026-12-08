@@ -34,6 +34,16 @@ stream. Labels are limited to `source`, `channel`, `protocol`, `kind`,
 | `pagewire_sink_latency_seconds{target}` | histogram | delivery attempt duration |
 | `pagewire_sink_healthy{target}` | gauge | 1 while the last attempt succeeded |
 
+### POCSAG error events
+
+`bits_corrected` and `uncorrectable` count only codewords decoded while the
+decoder is in sync; the BCH attempts of the sync search on noise are left
+out. Every sync phase still ends with two uncorrectable words (that is how
+the decoder notices the end of a transmission), and noise words that happen
+to be correctable before that add a few bits. A clean channel therefore
+shows about `2 × sync_lost` uncorrectable words; words where a page broke
+are the excess: `uncorrectable - 2 × sync_lost`.
+
 ### Gauges versus counters
 
 The channel and source gauges hold the value of the last block. A channel

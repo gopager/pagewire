@@ -118,8 +118,10 @@ void pagewire_decoder_free(struct pagewire_decoder *d);
 
 /* POCSAG counters in order: words with errors, corrected, corrected 1 bit,
  * corrected 2 bits, uncorrectable, bits total, bits in sync, bits out of
- * sync, synced flag (0/1). */
-#define PAGEWIRE_POCSAG_STATS 9
+ * sync, synced flag (0/1), then the codewords decoded in sync: corrected
+ * 1 bit, corrected 2 bits, uncorrectable. The first five also count the
+ * BCH attempts of the sync search, which runs on every bit of noise. */
+#define PAGEWIRE_POCSAG_STATS 12
 void pagewire_pocsag_stats(struct pagewire_decoder *d, uint32_t out[PAGEWIRE_POCSAG_STATS]);
 
 /* pagewire_bch_init builds the BCH tables once; call before using decoders
