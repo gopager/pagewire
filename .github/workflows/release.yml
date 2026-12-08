@@ -51,6 +51,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # The Grafana dashboard ships as an asset so deployments can fetch the
+      # version matching their binaries.
+      - run: cp deploy/grafana/pagewire.json dist/pagewire-grafana-dashboard.json
       - run: cd dist && sha256sum pagewire-* > SHA256SUMS
       # gh finds the draft by its pending tag name, which the REST lookup by
       # tag does not.
