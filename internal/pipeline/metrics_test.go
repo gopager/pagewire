@@ -17,8 +17,9 @@ import (
 )
 
 // TestTransmissionMetrics feeds noise, one second of an FM carrier and noise
-// again, and checks that the transmission is reported once with its SNR and
-// that the active time covers it.
+// again, and checks that the transmission is reported once with its SNR,
+// power and offset, that idle blocks give the noise level and that the
+// active time covers the transmission.
 func TestTransmissionMetrics(t *testing.T) {
 	const chanFreq = 150000000
 	const rate, center = 22050 * 11, chanFreq + 60000
@@ -55,18 +56,28 @@ func TestTransmissionMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var h dto.Metric
-	if err := m.SignalSNR.WithLabelValues("t").(prometheus.Histogram).Write(&h); err != nil {
-		t.Fatal(err)
-	}
-	if n := h.GetHistogram().GetSampleCount(); n != 1 {
-		t.Fatalf("transmissions = %d, want 1", n)
+	snrN, snr := histogram(t, m.SignalSNR, "t")
+	if snrN != 1 {
+		t.Fatalf("transmissions = %d, want 1", snrN)
 	}
 	// Carrier 60 against ±3.5 uniform noise, of which the channel filter
 	// keeps about a tenth: about 37 dB. A floor lifted by the first block
 	// of the transmission gave 20 dB.
-	if snr := h.GetHistogram().GetSampleSum(); snr < 30 {
+	if snr < 30 {
 		t.Errorf("transmission SNR = %.1f dB, want above 30 dB", snr)
+	}
+	// Carrier amplitude 60 of 127.5 full scale: about -6.5 dBFS.
+	if _, p := histogram(t, m.SignalPower, "t"); math.Abs(p+6.5) > 1 {
+		t.Errorf("transmission power = %.1f dBFS, want about -6.5", p)
+	}
+	// The carrier sits exactly on the channel frequency.
+	if _, off := histogram(t, m.SignalOffset, "t"); math.Abs(off) > 100 {
+		t.Errorf("transmission offset = %.0f Hz, want about 0", off)
+	}
+	// Idle blocks average to the noise floor, about 37 dB below the signal.
+	idleN, idle := histogram(t, m.IdlePower, "t")
+	if idleN == 0 || math.Abs(idle+44) > 2 {
+		t.Errorf("idle power = %.1f dBFS over %d blocks, want about -44", idle, idleN)
 	}
 	// One second of signal plus the squelch hold time.
 	if active := testutil.ToFloat64(m.ChannelActive.WithLabelValues("t")); active < 0.9 || active > 2 {
@@ -79,4 +90,18 @@ func TestTransmissionMetrics(t *testing.T) {
 	if busy := testutil.ToFloat64(m.PipelineBusy.WithLabelValues("s")); busy <= 0 {
 		t.Errorf("busy seconds = %v, want > 0", busy)
 	}
+}
+
+// histogram returns the observation count and mean of one series of vec.
+func histogram(t *testing.T, vec *prometheus.HistogramVec, label string) (uint64, float64) {
+	t.Helper()
+	var h dto.Metric
+	if err := vec.WithLabelValues(label).(prometheus.Histogram).Write(&h); err != nil {
+		t.Fatal(err)
+	}
+	n := h.GetHistogram().GetSampleCount()
+	if n == 0 {
+		return 0, math.NaN()
+	}
+	return n, h.GetHistogram().GetSampleSum() / float64(n)
 }
