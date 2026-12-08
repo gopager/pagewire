@@ -301,7 +301,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Messages (range)",
+      "title": "Messages per receiver (range)",
       "description": "Decoded messages in the selected time range.",
       "datasource": {
         "type": "prometheus",
@@ -319,8 +319,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__range])) or vector(0)",
-          "legendFormat": "",
+          "expr": "sum by (instance) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__range]))",
+          "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -354,7 +354,7 @@
         },
         "colorMode": "none",
         "graphMode": "none",
-        "textMode": "auto",
+        "textMode": "value_and_name",
         "justifyMode": "center"
       }
     },
@@ -632,10 +632,10 @@
       "panels": []
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "timeseries",
-      "title": "Signal and noise level",
-      "description": "Points: mean power of the transmissions in each interval. Lines: noise level (mean power of all idle blocks) and its 90th percentile, which rises with interference that stays below the squelch. dBFS.",
+      "title": "SNR per transmission",
+      "description": "Reception quality per receiver: mean SNR of the transmissions and of the weakest tenth (dashed), over at least 10 minutes (10-20 transmissions). Comparable between receivers, unlike absolute levels.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -652,8 +652,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
-          "legendFormat": "{{instance}} {{channel}} signal",
+          "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} {{channel}} mean",
           "refId": "A",
           "range": true,
           "instant": false
@@ -663,20 +663,9 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
-          "legendFormat": "{{instance}} {{channel}} noise",
+          "expr": "histogram_quantile(0.1, sum by (le, instance, channel) (increase(pagewire_channel_signal_snr_db_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+          "legendFormat": "{{instance}} {{channel}} weakest 10 %",
           "refId": "B",
-          "range": true,
-          "instant": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "histogram_quantile(0.9, sum by (le, instance, channel) (increase(pagewire_channel_idle_power_dbfs_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
-          "legendFormat": "{{instance}} {{channel}} noise p90",
-          "refId": "C",
           "range": true,
           "instant": false
         }
@@ -686,17 +675,19 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "suffix: dBFS",
+          "unit": "dB",
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": 1800000,
             "lineInterpolation": "linear",
             "scaleDistribution": {
               "type": "linear"
-            }
+            },
+            "axisSoftMin": 0
           },
           "decimals": 1
         },
@@ -704,27 +695,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": ".* signal"
-            },
-            "properties": [
-              {
-                "id": "custom.drawStyle",
-                "value": "points"
-              },
-              {
-                "id": "custom.pointSize",
-                "value": 5
-              },
-              {
-                "id": "custom.showPoints",
-                "value": "always"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* noise p90"
+              "options": ".* weakest 10 %"
             },
             "properties": [
               {
@@ -755,13 +726,14 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "10m"
     },
     {
       "id": 25,
       "type": "timeseries",
-      "title": "Messages per channel",
-      "description": "Decoded messages per interval, stacked by channel.",
+      "title": "Messages per receiver",
+      "description": "Decoded messages per hour and receiver. Receivers of the same network should match; a gap shows where one of them misses pages.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -778,7 +750,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, channel) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__interval]))",
+          "expr": "sum by (instance, channel) (rate(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 3600",
           "legendFormat": "{{instance}} {{channel}}",
           "refId": "A",
           "range": true,
@@ -792,19 +764,17 @@
           },
           "unit": "short",
           "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 0,
-            "fillOpacity": 80,
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
             "showPoints": "never",
+            "pointSize": 4,
             "spanNulls": false,
             "lineInterpolation": "linear",
             "scaleDistribution": {
               "type": "linear"
             },
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            }
+            "axisLabel": "per hour"
           },
           "min": 0,
           "decimals": 0
@@ -813,18 +783,16 @@
       },
       "options": {
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "calcs": [
-            "sum"
-          ]
+          "calcs": []
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "interval": "1m"
+      "interval": "10m"
     },
     {
       "id": 22,
@@ -958,7 +926,8 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "10m"
     },
     {
       "id": 49,
@@ -1388,7 +1357,7 @@
       "id": 38,
       "type": "timeseries",
       "title": "Deliveries by outcome",
-      "description": "Delivery attempts per interval by outcome, stacked.",
+      "description": "Delivery attempts per hour by outcome. Logarithmic axis so that rare failures stay visible next to the deliveries.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1405,7 +1374,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (increase(pagewire_sink_deliveries_total{instance=~\"$instance\", target=~\"$target\"}[$__interval]))",
+          "expr": "sum by (outcome) (rate(pagewire_sink_deliveries_total{instance=~\"$instance\", target=~\"$target\"}[$__rate_interval])) * 3600",
           "legendFormat": "{{outcome}}",
           "refId": "A",
           "range": true,
@@ -1419,22 +1388,19 @@
           },
           "unit": "short",
           "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 0,
-            "fillOpacity": 80,
-            "showPoints": "never",
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "pointSize": 4,
             "spanNulls": false,
             "lineInterpolation": "linear",
             "scaleDistribution": {
-              "type": "linear"
+              "type": "log",
+              "log": 10
             },
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            }
-          },
-          "min": 0,
-          "decimals": 0
+            "axisLabel": "per hour"
+          }
         },
         "overrides": [
           {
@@ -1546,18 +1512,16 @@
       },
       "options": {
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "calcs": [
-            "sum"
-          ]
+          "calcs": []
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "interval": "1m"
+      "interval": "10m"
     },
     {
       "id": 40,
@@ -2022,10 +1986,10 @@
           "interval": "1m"
         },
         {
-          "id": 21,
+          "id": 20,
           "type": "timeseries",
-          "title": "SNR per transmission",
-          "description": "Mean SNR of the transmissions in each interval. No points while the channel is idle.",
+          "title": "Signal and noise level",
+          "description": "Mean power of the transmissions, mean noise level (all idle blocks) and its 90th percentile (dashed), which rises with interference below the squelch. Absolute levels depend on each receiver's gain; for comparing receivers use SNR.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2042,9 +2006,31 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
-              "legendFormat": "{{instance}} {{channel}}",
+              "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
+              "legendFormat": "{{instance}} {{channel}} signal",
               "refId": "A",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_idle_power_dbfs_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
+              "legendFormat": "{{instance}} {{channel}} noise",
+              "refId": "B",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "histogram_quantile(0.9, sum by (le, instance, channel) (increase(pagewire_channel_idle_power_dbfs_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+              "legendFormat": "{{instance}} {{channel}} noise p90",
+              "refId": "C",
               "range": true,
               "instant": false
             }
@@ -2054,23 +2040,45 @@
               "color": {
                 "mode": "palette-classic"
               },
-              "unit": "dB",
+              "unit": "suffix: dBFS",
               "custom": {
-                "drawStyle": "points",
-                "lineWidth": 1,
+                "drawStyle": "line",
+                "lineWidth": 2,
                 "fillOpacity": 0,
-                "showPoints": "always",
-                "spanNulls": false,
+                "showPoints": "auto",
+                "pointSize": 4,
+                "spanNulls": 1800000,
                 "lineInterpolation": "linear",
                 "scaleDistribution": {
                   "type": "linear"
-                },
-                "pointSize": 5,
-                "axisSoftMin": 0
+                }
               },
               "decimals": 1
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* noise p90"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        6,
+                        6
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 1
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "legend": {
@@ -2082,13 +2090,14 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         },
         {
           "id": 23,
           "type": "timeseries",
           "title": "Carrier offset",
-          "description": "Mean carrier offset of the transmissions in each interval. A slow drift follows the tuner's temperature.",
+          "description": "Carrier offset of the transmissions per receiver: median and 10th/90th percentile (dashed). The spread comes from the network's different transmitters; a common shift of all three is tuner drift or a wrong ppm.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2105,9 +2114,31 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (instance, channel) (increase(pagewire_channel_signal_offset_hz_sum{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) / sum by (instance, channel) (increase(pagewire_channel_signal_offset_hz_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval]))",
-              "legendFormat": "{{instance}} {{channel}}",
+              "expr": "histogram_quantile(0.5, sum by (le, instance, channel) (increase(pagewire_channel_signal_offset_hz_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+              "legendFormat": "{{instance}} {{channel}} median",
               "refId": "A",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "histogram_quantile(0.1, sum by (le, instance, channel) (increase(pagewire_channel_signal_offset_hz_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+              "legendFormat": "{{instance}} {{channel}} p10",
+              "refId": "B",
+              "range": true,
+              "instant": false
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "expr": "histogram_quantile(0.9, sum by (le, instance, channel) (increase(pagewire_channel_signal_offset_hz_bucket{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])))",
+              "legendFormat": "{{instance}} {{channel}} p90",
+              "refId": "C",
               "range": true,
               "instant": false
             }
@@ -2119,21 +2150,43 @@
               },
               "unit": "hertz",
               "custom": {
-                "drawStyle": "points",
-                "lineWidth": 1,
+                "drawStyle": "line",
+                "lineWidth": 2,
                 "fillOpacity": 0,
-                "showPoints": "always",
-                "spanNulls": false,
+                "showPoints": "auto",
+                "pointSize": 4,
+                "spanNulls": 1800000,
                 "lineInterpolation": "linear",
                 "scaleDistribution": {
                   "type": "linear"
-                },
-                "pointSize": 5,
-                "axisSoftMin": 0
+                }
               },
               "decimals": 0
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* p(10|90)"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        6,
+                        6
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 1
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "legend": {
@@ -2145,13 +2198,14 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         },
         {
           "id": 29,
           "type": "timeseries",
           "title": "Transmissions vs. sync phases",
-          "description": "Transmissions (squelch open to close) and decoder sync phases per minute. Fewer sync phases than transmissions: signals the decoder could not lock onto, or other traffic on the channel. More: sync was lost and regained within transmissions.",
+          "description": "Transmissions (squelch open to close) and decoder sync phases per hour. Fewer sync phases than transmissions: signals the decoder could not lock onto, or other traffic on the channel. More: sync was lost and regained within transmissions.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2168,7 +2222,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (instance, channel) (rate(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 60",
+              "expr": "sum by (instance, channel) (rate(pagewire_channel_signal_snr_db_count{instance=~\"$instance\", channel=~\"$channel\"}[$__rate_interval])) * 3600",
               "legendFormat": "{{instance}} {{channel}} transmissions",
               "refId": "A",
               "range": true,
@@ -2179,7 +2233,7 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (instance, channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval])) * 60",
+              "expr": "sum by (instance, channel) (rate(pagewire_decoder_events_total{instance=~\"$instance\", channel=~\"$channel\", event=\"sync_acquired\"}[$__rate_interval])) * 3600",
               "legendFormat": "{{instance}} {{channel}} sync phases",
               "refId": "B",
               "range": true,
@@ -2202,7 +2256,7 @@
                 "scaleDistribution": {
                   "type": "linear"
                 },
-                "axisLabel": "per minute"
+                "axisLabel": "per hour"
               },
               "min": 0
             },
@@ -2237,13 +2291,14 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         },
         {
           "id": 26,
-          "type": "timeseries",
-          "title": "Messages per protocol and kind",
-          "description": "Decoded messages per interval, stacked.",
+          "type": "bargauge",
+          "title": "Traffic mix (range)",
+          "description": "Decoded messages per receiver, protocol and kind over the selected range.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -2260,53 +2315,38 @@
                 "type": "prometheus",
                 "uid": "${datasource}"
               },
-              "expr": "sum by (protocol, kind) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__interval]))",
-              "legendFormat": "{{protocol}} {{kind}}",
+              "expr": "sum by (instance, protocol, kind) (increase(pagewire_decoder_messages_total{instance=~\"$instance\", channel=~\"$channel\"}[$__range]))",
+              "legendFormat": "{{instance}} {{protocol}} {{kind}}",
               "refId": "A",
-              "range": true,
-              "instant": false
+              "range": false,
+              "instant": true
             }
           ],
           "fieldConfig": {
             "defaults": {
               "color": {
-                "mode": "palette-classic"
+                "mode": "fixed",
+                "fixedColor": "blue"
               },
               "unit": "short",
-              "custom": {
-                "drawStyle": "bars",
-                "lineWidth": 0,
-                "fillOpacity": 80,
-                "showPoints": "never",
-                "spanNulls": false,
-                "lineInterpolation": "linear",
-                "scaleDistribution": {
-                  "type": "linear"
-                },
-                "stacking": {
-                  "mode": "normal",
-                  "group": "A"
-                }
-              },
-              "min": 0,
-              "decimals": 0
+              "decimals": 0,
+              "min": 0
             },
             "overrides": []
           },
           "options": {
-            "legend": {
-              "displayMode": "table",
-              "placement": "bottom",
+            "orientation": "horizontal",
+            "displayMode": "basic",
+            "showUnfilled": true,
+            "valueMode": "text",
+            "reduceOptions": {
               "calcs": [
-                "sum"
-              ]
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
             }
-          },
-          "interval": "1m"
+          }
         },
         {
           "id": 27,
@@ -2430,7 +2470,8 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         }
       ]
     },
