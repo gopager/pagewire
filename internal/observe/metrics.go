@@ -11,12 +11,17 @@ type Metrics struct {
 	IQBlocks        *prometheus.CounterVec
 	IQDropped       *prometheus.CounterVec
 	IQClipping      *prometheus.GaugeVec
+	IQSamples       *prometheus.CounterVec
+	IQClipped       *prometheus.CounterVec
 	PipelineLoad    *prometheus.GaugeVec
+	PipelineBusy    *prometheus.CounterVec
 	ChannelRSSI     *prometheus.GaugeVec
 	ChannelNoise    *prometheus.GaugeVec
 	ChannelSNR      *prometheus.GaugeVec
 	ChannelGate     *prometheus.GaugeVec
 	ChannelOffset   *prometheus.GaugeVec
+	ChannelActive   *prometheus.CounterVec
+	SignalSNR       *prometheus.HistogramVec
 	DecoderMessages *prometheus.CounterVec
 	DecoderEvents   *prometheus.CounterVec
 	QueueDepth      *prometheus.GaugeVec
@@ -42,6 +47,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "pagewire_iq_dropped_blocks_total", Help: "IQ blocks dropped because processing fell behind."}, []string{"source"}),
 		IQClipping: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "pagewire_iq_clipping_ratio", Help: "Share of ADC samples at full scale in the last block (0-1)."}, []string{"source"}),
+		IQSamples: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "pagewire_iq_samples_total", Help: "ADC values received (two per IQ sample)."}, []string{"source"}),
+		IQClipped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "pagewire_iq_clipped_samples_total", Help: "ADC values at full scale; divide its rate by that of pagewire_iq_samples_total for the clipping ratio."}, []string{"source"}),
+		PipelineBusy: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "pagewire_pipeline_busy_seconds_total", Help: "Time spent processing blocks; its rate is the mean pipeline load."}, []string{"source"}),
 		PipelineLoad: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "pagewire_pipeline_load_ratio", Help: "Processing time per block divided by the block's real-time duration."}, []string{"source"}),
 		ChannelRSSI: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -54,6 +65,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "pagewire_channel_gate_open", Help: "1 while the channel is considered active."}, []string{"channel"}),
 		ChannelOffset: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "pagewire_channel_freq_offset_hz", Help: "Estimated carrier offset of the last active block in Hz."}, []string{"channel"}),
+		ChannelActive: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "pagewire_channel_active_seconds_total", Help: "Time the channel's squelch was open; its rate is the channel's duty cycle."}, []string{"channel"}),
+		SignalSNR: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "pagewire_channel_signal_snr_db", Help: "Mean SNR of each transmission (squelch open to close) in dB.",
+			Buckets: prometheus.LinearBuckets(0, 3, 15)}, []string{"channel"}),
 		DecoderMessages: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "pagewire_decoder_messages_total", Help: "Decoded messages."}, []string{"channel", "protocol", "kind"}),
 		DecoderEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -71,7 +87,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		SinkHealthy: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "pagewire_sink_healthy", Help: "1 while the last delivery or check of the target succeeded."}, []string{"target"}),
 	}
-	reg.MustRegister(m.SourceInfo, m.SourceUp, m.SourceRestarts, m.IQBlocks, m.IQDropped, m.IQClipping, m.PipelineLoad, m.ChannelRSSI, m.ChannelNoise, m.ChannelSNR, m.ChannelGate, m.ChannelOffset, m.DecoderMessages, m.DecoderEvents,
+	reg.MustRegister(m.SourceInfo, m.SourceUp, m.SourceRestarts, m.IQBlocks, m.IQDropped, m.IQClipping, m.IQSamples, m.IQClipped, m.PipelineLoad, m.PipelineBusy,
+		m.ChannelRSSI, m.ChannelNoise, m.ChannelSNR, m.ChannelGate, m.ChannelOffset, m.ChannelActive, m.SignalSNR, m.DecoderMessages, m.DecoderEvents,
 		m.QueueDepth, m.QueueDead, m.QueueDropped, m.SinkDeliveries, m.SinkLatency, m.SinkHealthy)
 	return m
 }

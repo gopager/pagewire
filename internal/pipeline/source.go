@@ -38,8 +38,9 @@ type Source struct {
 	free  chan []byte
 	queue chan []byte
 
-	mBlocks, mDropped prometheus.Counter
-	mClip, mLoad      prometheus.Gauge
+	mBlocks, mDropped         prometheus.Counter
+	mSamples, mClipped, mBusy prometheus.Counter
+	mClip, mLoad              prometheus.Gauge
 
 	clipSum   float64
 	clipCount int
@@ -126,6 +127,9 @@ func NewSource(cfg config.SourceConfig, channels []config.ChannelConfig, dev sdr
 		s.mDropped = m.IQDropped.WithLabelValues(cfg.Name)
 		s.mClip = m.IQClipping.WithLabelValues(cfg.Name)
 		s.mLoad = m.PipelineLoad.WithLabelValues(cfg.Name)
+		s.mSamples = m.IQSamples.WithLabelValues(cfg.Name)
+		s.mClipped = m.IQClipped.WithLabelValues(cfg.Name)
+		s.mBusy = m.PipelineBusy.WithLabelValues(cfg.Name)
 	}
 	return s, nil
 }
@@ -205,9 +209,13 @@ func (s *Source) processLoop(ctx context.Context) error {
 				ch.process(s.iq, s.sink)
 			}
 			if s.mBlocks != nil {
+				busy := time.Since(start).Seconds()
 				s.mBlocks.Inc()
+				s.mSamples.Add(2 * BlockSamples)
+				s.mClipped.Add(float64(clipped))
+				s.mBusy.Add(busy)
 				s.mClip.Set(float64(clipped) / float64(2*BlockSamples))
-				s.mLoad.Set(time.Since(start).Seconds() / blockDur)
+				s.mLoad.Set(busy / blockDur)
 			}
 		}
 	}
