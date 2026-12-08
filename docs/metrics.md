@@ -59,6 +59,13 @@ trends use the counters and the histogram above; they include every block.
 Go/process collectors (CPU, RSS, goroutines). Import it via
 Dashboards > New > Import, or provision it from a file.
 
+Every release carries it as the asset `pagewire-grafana-dashboard.json`
+(listed in `SHA256SUMS`), so the dashboard can be fetched in the version
+matching the deployed binaries:
+
+    https://github.com/gopager/pagewire/releases/download/vX.Y.Z/pagewire-grafana-dashboard.json
+    https://github.com/gopager/pagewire/releases/latest/download/pagewire-grafana-dashboard.json
+
 - Layout: the top rows show the essentials; the two collapsed "Details" rows hold the
   remaining metrics.
 - Filters: host, instance (Prometheus `instance` label = scrape target
