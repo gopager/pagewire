@@ -36,7 +36,7 @@ type CalibrateCmd struct {
 
 // Run implements the command.
 func (c CalibrateCmd) Run(cctx *Context, root *CLI) error {
-	cfg, err := config.Load(root.Config)
+	cfg, err := config.LoadReceiver(root.Config)
 	if err != nil {
 		return err
 	}

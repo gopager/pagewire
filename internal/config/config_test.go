@@ -133,6 +133,32 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
+func TestLoadReceiverIgnoresDelivery(t *testing.T) {
+	yaml := strings.Replace(Example, `url: "https://pagermon.example.org"`, `url: "${PAGEWIRE_TEST_UNSET_URL}"`, 1)
+	path := t.TempDir() + "/pagewire.yaml"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "url") {
+		t.Fatalf("Load must reject the target without url, got %v", err)
+	}
+	cfg, err := LoadReceiver(path)
+	if err != nil {
+		t.Fatalf("LoadReceiver must not check targets: %v", err)
+	}
+	if len(cfg.Channels) == 0 {
+		t.Error("LoadReceiver must still return the channels")
+	}
+
+	broken := strings.Replace(yaml, "frequency:", "frequency_typo:", 1)
+	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReceiver(path); err == nil {
+		t.Error("LoadReceiver must still check the channels")
+	}
+}
+
 func TestResolveSecret(t *testing.T) {
 	f, err := os.CreateTemp(t.TempDir(), "key")
 	if err != nil {

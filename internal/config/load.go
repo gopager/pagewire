@@ -42,13 +42,26 @@ func Default() Config {
 }
 
 // Load reads the YAML file at path, expands ${VAR} references, applies
-// environment overrides, fills defaults and validates the result.
+// environment overrides, fills defaults and validates the whole result.
 func Load(path string) (*Config, error) {
+	return load(path, (*Config).Validate)
+}
+
+// LoadReceiver behaves like Load but validates only the receiving side
+// (instance, sources, channels, logging), for commands that never deliver
+// messages: targets and the queue may be incomplete, e.g. while their
+// credentials live in the service's environment only.
+func LoadReceiver(path string) (*Config, error) {
+	return load(path, (*Config).ValidateReceiver)
+}
+
+// load reads the YAML file at path and parses it with the given validation.
+func load(path string, validate func(*Config) error) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
-	return Parse(raw)
+	return parse(raw, validate)
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
@@ -66,6 +79,12 @@ func expandEnv(b []byte) []byte {
 
 // Parse behaves like Load for configuration already held in memory.
 func Parse(raw []byte) (*Config, error) {
+	return parse(raw, (*Config).Validate)
+}
+
+// parse expands, decodes and defaults raw and checks the result with
+// validate.
+func parse(raw []byte, validate func(*Config) error) (*Config, error) {
 	k := koanf.New(".")
 	if err := k.Load(rawbytes.Provider(expandEnv(raw)), yaml.Parser()); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -79,7 +98,7 @@ func Parse(raw []byte) (*Config, error) {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
 	applyDefaults(&cfg)
-	if err := cfg.Validate(); err != nil {
+	if err := validate(&cfg); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
@@ -252,8 +271,14 @@ func applyDefaults(cfg *Config) {
 	}
 }
 
-// Validate checks the configuration for internal consistency.
+// Validate checks the whole configuration for internal consistency.
 func (c *Config) Validate() error {
+	return errors.Join(c.ValidateReceiver(), c.validateDelivery())
+}
+
+// ValidateReceiver checks the parts needed to receive and decode: instance,
+// sources, channels and logging.
+func (c *Config) ValidateReceiver() error {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
@@ -351,6 +376,25 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	switch c.Observability.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		fail("observability.log.level %q must be debug, info, warn or error", c.Observability.Log.Level)
+	}
+	switch c.Observability.Log.Format {
+	case "text", "json":
+	default:
+		fail("observability.log.format %q must be text or json", c.Observability.Log.Format)
+	}
+	return errors.Join(errs...)
+}
+
+// validateDelivery checks the parts needed to deliver messages: targets and
+// the queue.
+func (c *Config) validateDelivery() error {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
 	if len(c.Targets) == 0 {
 		fail("at least one target is required")
 	}
@@ -389,16 +433,6 @@ func (c *Config) Validate() error {
 	}
 	if c.Queue.MaxReplays < 0 {
 		fail("queue.max_replays must not be negative")
-	}
-	switch c.Observability.Log.Level {
-	case "debug", "info", "warn", "error":
-	default:
-		fail("observability.log.level %q must be debug, info, warn or error", c.Observability.Log.Level)
-	}
-	switch c.Observability.Log.Format {
-	case "text", "json":
-	default:
-		fail("observability.log.format %q must be text or json", c.Observability.Log.Format)
 	}
 	return errors.Join(errs...)
 }

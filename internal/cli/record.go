@@ -33,7 +33,7 @@ type RecordCmd struct {
 
 // Run implements the command.
 func (c RecordCmd) Run(cctx *Context, root *CLI) error {
-	cfg, err := config.Load(root.Config)
+	cfg, err := config.LoadReceiver(root.Config)
 	if err != nil {
 		return err
 	}
