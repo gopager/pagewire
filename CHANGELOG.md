@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0](https://github.com/gopager/pagewire/compare/v0.3.0...v1.0.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **calibrate:** calibrate drops --step-time. --duration is now the longest time of a ppm pass, which ends earlier once --ppm-bursts transmissions are seen.
+
+### Features
+
+* **calibrate:** find the gain from the noise floor; fast, normal and precise modes ([871222d](https://github.com/gopager/pagewire/commit/871222d83d343d8047103029e1cf5f9667b723a7))
+
+
+### Bug Fixes
+
+* **calibrate:** count idle clipping only in blocks without signal ([912de95](https://github.com/gopager/pagewire/commit/912de95dffe6e7a3896fee013f04f7483cd60416))
+* **config:** check only the receiving side for calibrate and record ([24a8fc8](https://github.com/gopager/pagewire/commit/24a8fc8b7b0e1d0d7c282eeee3cf698c9c5482c9))
+
 ## [0.3.0](https://github.com/gopager/pagewire/compare/v0.2.0...v0.3.0) (2026-12-08)
 
 
