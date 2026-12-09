@@ -203,9 +203,11 @@ func (s *Source) processLoop(ctx context.Context) error {
 			start := time.Now()
 			clipped := dsp.ConvertIQ(s.iq, buf)
 			s.free <- buf
-			s.clipSum += float64(clipped) / float64(2*BlockSamples)
+			clipShare := float64(clipped) / float64(2*BlockSamples)
+			s.clipSum += clipShare
 			s.clipCount++
 			for _, ch := range s.Channels {
+				ch.status.Clipping = clipShare
 				ch.process(s.iq, s.sink)
 			}
 			if s.mBlocks != nil {
