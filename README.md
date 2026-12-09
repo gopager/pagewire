@@ -95,7 +95,7 @@ into a server.
 
 ## Calibration
 
-    pagewire calibrate --apply              # ppm from the channels' own traffic, gain sweep
+    pagewire calibrate --apply              # ppm from the channels' own traffic, gain from the noise floor
     pagewire calibrate --ppm --gsm gsm900   # ppm against GSM base stations where 2G exists
 
 See `docs/calibration.md`.

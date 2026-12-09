@@ -25,6 +25,10 @@ type Burst struct {
 	Blocks   int
 	OffsetHz float64 // mean carrier offset over the burst
 	SNRdB    float64 // mean SNR over the burst
+	Clipping float64 // mean share of clipped ADC samples over the burst
+	// PowerDBFS is the mean channel power over the burst; the gain
+	// calibration relates it to the noise floor of its own gain step.
+	PowerDBFS float64
 }
 
 // OffsetResult is the outcome of the frequency measurement.
@@ -40,28 +44,36 @@ type OffsetResult struct {
 	ReferenceHz float64
 }
 
-// GainResult is one step of the gain sweep.
-type GainResult struct {
-	GainTenthDB int
-	NoiseDBFS   float64 // median noise floor
-	Clipping    float64 // mean share of clipped ADC samples
-	Bursts      int
-	SNRdB       float64 // mean burst SNR, NaN without bursts
-	Messages    int
-}
-
 // observer collects per-block channel status from the pipeline.
 type observer struct {
 	start  time.Time
 	blocks map[string]*chanState
+	// want, when positive, ends the measurement once that many bursts are
+	// complete; wantIdle, when positive, once every channel has that many
+	// idle blocks. With both set, both must be met. stop is set by run.
+	want     int
+	wantIdle int
+	stop     context.CancelFunc
+	nBurst   int
+	// Clipping in blocks without signal, summed over all channels.
+	idleClipSum float64
+	idleBlocks  int
 }
 
+// warmupBlocks are skipped before idle blocks count towards the noise
+// floor, so filters and the tuner have settled after a restart.
+const warmupBlocks = 4
+
 type chanState struct {
-	bursts []Burst
-	cur    *Burst
-	offSum float64
-	snrSum float64
-	floors []float64
+	bursts  []Burst
+	cur     *Burst
+	offSum  float64
+	snrSum  float64
+	clipSum float64
+	powSum  float64
+	blocks  int
+	// idle holds the power of blocks without signal after the warm-up.
+	idle []float64
 }
 
 func newObserver() *observer { return &observer{start: time.Now(), blocks: map[string]*chanState{}} }
@@ -77,23 +89,59 @@ func (o *observer) Block(ch *pipeline.Channel, audio []float32, open bool) {
 		o.blocks[ch.Name] = st
 	}
 	s := ch.Status()
-	st.floors = append(st.floors, s.NoiseDBFS)
+	st.blocks++
 	// A burst spans the held gate; only blocks that carry signal themselves
 	// contribute to the offset and SNR averages.
 	switch {
 	case open && st.cur == nil:
 		st.cur = &Burst{Channel: ch.Name, Start: time.Since(o.start)}
-		st.offSum, st.snrSum = 0, 0
+		st.offSum, st.snrSum, st.clipSum, st.powSum = 0, 0, 0, 0
 		fallthrough
 	case open:
 		if s.Signal {
 			st.cur.Blocks++
 			st.offSum += s.FreqOffsetHz
 			st.snrSum += s.SNRdB
+			st.clipSum += s.Clipping
+			st.powSum += s.RSSIdBFS
 		}
 	case !open && st.cur != nil:
 		o.closeBurst(st)
 	}
+	if !open {
+		o.idleClipSum += s.Clipping
+		o.idleBlocks++
+		if !s.Signal && st.blocks > warmupBlocks {
+			st.idle = append(st.idle, s.RSSIdBFS)
+		}
+	}
+	o.checkDone()
+}
+
+// checkDone ends the measurement once its burst and idle targets are met
+// and no burst is in progress.
+func (o *observer) checkDone() {
+	if o.stop == nil || (o.want <= 0 && o.wantIdle <= 0) {
+		return
+	}
+	if o.nBurst < o.want {
+		return
+	}
+	for _, st := range o.blocks {
+		if st.cur != nil || len(st.idle) < o.wantIdle {
+			return
+		}
+	}
+	o.stop()
+}
+
+// idleClipping returns the mean share of clipped ADC samples in blocks
+// without a transmission (0-1).
+func (o *observer) idleClipping() float64 {
+	if o.idleBlocks == 0 {
+		return 0
+	}
+	return o.idleClipSum / float64(o.idleBlocks)
 }
 
 func (o *observer) closeBurst(st *chanState) {
@@ -104,7 +152,10 @@ func (o *observer) closeBurst(st *chanState) {
 	}
 	b.OffsetHz = st.offSum / float64(b.Blocks)
 	b.SNRdB = st.snrSum / float64(b.Blocks)
+	b.Clipping = st.clipSum / float64(b.Blocks)
+	b.PowerDBFS = st.powSum / float64(b.Blocks)
 	st.bursts = append(st.bursts, *b)
+	o.nBurst++
 }
 
 func (o *observer) finish() {
@@ -124,14 +175,6 @@ func (o *observer) allBursts() []Burst {
 	return out
 }
 
-func (o *observer) medianFloor() float64 {
-	var all []float64
-	for _, st := range o.blocks {
-		all = append(all, st.floors...)
-	}
-	return median(all)
-}
-
 func median(v []float64) float64 {
 	if len(v) == 0 {
 		return math.NaN()
@@ -145,17 +188,30 @@ func median(v []float64) float64 {
 	}
 }
 
-// run streams the source for d (or until ctx ends) with the given observer.
+// run streams the source for d (or until ctx ends, or until obs has seen
+// obs.want bursts) with the given observer.
 func run(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, obs *observer, d time.Duration, log *slog.Logger) (*pipeline.Source, error) {
+	return runIdle(ctx, src, channels, dev, obs, d, 0, log)
+}
+
+// runIdle is run with an idle target: when idle is positive, the
+// measurement also waits until every channel has collected that much idle
+// time after the warm-up.
+func runIdle(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, obs *observer, d, idle time.Duration, log *slog.Logger) (*pipeline.Source, error) {
 	ps, err := pipeline.NewSource(src, channels, dev, decoder.DefaultRate, obs, nil, log)
 	if err != nil {
 		return nil, err
 	}
+	if idle > 0 {
+		blockDur := float64(pipeline.BlockSamples) / float64(ps.Plan.SampleRate)
+		obs.wantIdle = int(math.Ceil(idle.Seconds() / blockDur))
+	}
 	rctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
+	obs.stop = cancel
 	err = ps.Run(rctx)
 	obs.finish()
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		return ps, err
 	}
 	return ps, nil
@@ -177,16 +233,21 @@ func referenceChannels(src config.SourceConfig, channels []config.ChannelConfig,
 		Decoders: []config.DecoderConfig{{Protocol: "pocsag1200"}}}}
 }
 
-// MeasureOffset listens for d and estimates the remaining carrier offset
-// from every transmission (or from the reference carrier). The offset is
-// the mean discriminator output while the squelch is open, so a balanced
-// FSK burst or an unmodulated carrier both yield the carrier position.
-func MeasureOffset(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, referenceHz uint32, d time.Duration, log *slog.Logger) (*OffsetResult, error) {
+// MeasureOffset listens until it has seen bursts transmissions, or for d,
+// and estimates the remaining carrier offset from every transmission (or
+// from the reference carrier, which is always listened to for d). The
+// offset is the mean discriminator output while the squelch is open, so a
+// balanced FSK burst or an unmodulated carrier both yield the carrier
+// position.
+func MeasureOffset(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, referenceHz uint32, bursts int, d time.Duration, log *slog.Logger) (*OffsetResult, error) {
 	chans := referenceChannels(src, channels, referenceHz)
 	if len(chans) == 0 {
 		return nil, fmt.Errorf("source %s has no channels", src.Name)
 	}
 	obs := newObserver()
+	if referenceHz == 0 {
+		obs.want = bursts
+	}
 	if _, err := run(ctx, src, chans, dev, obs, d, log); err != nil {
 		return nil, err
 	}
@@ -213,15 +274,27 @@ func MeasureOffset(ctx context.Context, src config.SourceConfig, channels []conf
 // tone more than the other and skews the discriminator mean.
 const MaxTrustedOffsetHz = 1000
 
+// PPMOptions controls MeasureOffsetIterative.
+type PPMOptions struct {
+	// Bursts ends a pass once that many transmissions are seen; 0 listens
+	// for the whole MaxPassTime.
+	Bursts int
+	// MaxPassTime bounds one pass.
+	MaxPassTime time.Duration
+	// Passes bounds the number of passes.
+	Passes int
+}
+
 // MeasureOffsetIterative repeats MeasureOffset, applying the estimate to
 // the device's ppm between passes, until the remaining offset is within
-// MaxTrustedOffsetHz or passes are exhausted. It returns the final result
-// and the total ppm delta relative to the starting correction.
-func MeasureOffsetIterative(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, startPPM int, referenceHz uint32, d time.Duration, passes int, log *slog.Logger) (*OffsetResult, int, error) {
+// MaxTrustedOffsetHz or opt.Passes are exhausted. It returns the final
+// result and the resulting ppm, and leaves the device at that ppm so that
+// later measurements already use it.
+func MeasureOffsetIterative(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, startPPM int, referenceHz uint32, opt PPMOptions, log *slog.Logger) (*OffsetResult, int, error) {
 	ppm := startPPM
 	var last *OffsetResult
-	for pass := 1; pass <= passes; pass++ {
-		res, err := MeasureOffset(ctx, src, channels, dev, referenceHz, d, log)
+	for pass := 1; pass <= opt.Passes; pass++ {
+		res, err := MeasureOffset(ctx, src, channels, dev, referenceHz, opt.Bursts, opt.MaxPassTime, log)
 		if err != nil {
 			return last, ppm, err
 		}
@@ -231,92 +304,16 @@ func MeasureOffsetIterative(ctx context.Context, src config.SourceConfig, channe
 		}
 		step := int(math.Round(res.PPMDelta))
 		log.Info("ppm pass", "pass", pass, "offset_hz", fmt.Sprintf("%.0f", res.MedianOffsetHz), "bursts", len(res.Bursts), "ppm", ppm, "delta", step)
-		if math.Abs(res.MedianOffsetHz) <= MaxTrustedOffsetHz || step == 0 {
-			ppm += step
+		if step == 0 {
 			break
 		}
 		ppm += step
 		if err := dev.SetPPM(ppm); err != nil {
 			return last, ppm, fmt.Errorf("set ppm %d: %w", ppm, err)
 		}
+		if math.Abs(res.MedianOffsetHz) <= MaxTrustedOffsetHz {
+			break
+		}
 	}
 	return last, ppm, nil
-}
-
-// SweepGain tries every gain step for perStep and reports noise floor,
-// clipping and burst SNR per step. gains are tenths of a dB.
-func SweepGain(ctx context.Context, src config.SourceConfig, channels []config.ChannelConfig, dev sdr.Device, gains []int, perStep time.Duration, log *slog.Logger) ([]GainResult, error) {
-	chans := referenceChannels(src, channels, 0)
-	if len(chans) == 0 {
-		return nil, fmt.Errorf("source %s has no channels", src.Name)
-	}
-	var out []GainResult
-	for _, g := range gains {
-		if ctx.Err() != nil {
-			break
-		}
-		if err := dev.SetGain(g); err != nil {
-			return out, fmt.Errorf("set gain %d: %w", g, err)
-		}
-		obs := newObserver()
-		ps, err := run(ctx, src, chans, dev, obs, perStep, log)
-		if err != nil {
-			return out, err
-		}
-		r := GainResult{GainTenthDB: g, NoiseDBFS: obs.medianFloor(), SNRdB: math.NaN()}
-		r.Clipping = ps.ClippingRatio()
-		bursts := obs.allBursts()
-		r.Bursts = len(bursts)
-		if len(bursts) > 0 {
-			sum := 0.0
-			for _, b := range bursts {
-				sum += b.SNRdB
-			}
-			r.SNRdB = sum / float64(len(bursts))
-		}
-		out = append(out, r)
-		log.Info("gain step measured", "gain_db", float64(g)/10, "noise_dbfs", fmt.Sprintf("%.1f", r.NoiseDBFS), "clipping", fmt.Sprintf("%.4f", r.Clipping), "bursts", r.Bursts, "snr_db", fmt.Sprintf("%.1f", r.SNRdB))
-	}
-	return out, nil
-}
-
-// RecommendGain picks the gain with the best burst SNR among steps whose
-// clipping stays below maxClipping; without bursts it picks the highest
-// gain before the noise floor stops rising with gain (the front end is
-// then noise limited and more gain only adds distortion).
-func RecommendGain(results []GainResult, maxClipping float64) (GainResult, string) {
-	var best *GainResult
-	for i := range results {
-		r := &results[i]
-		if r.Clipping > maxClipping || r.Bursts == 0 {
-			continue
-		}
-		if best == nil || r.SNRdB > best.SNRdB {
-			best = r
-		}
-	}
-	if best != nil {
-		return *best, "best burst SNR without clipping"
-	}
-	// No bursts: find the knee of the noise floor curve.
-	var pick *GainResult
-	for i := 1; i < len(results); i++ {
-		if results[i].Clipping > maxClipping {
-			break
-		}
-		rise := results[i].NoiseDBFS - results[i-1].NoiseDBFS
-		gainStep := float64(results[i].GainTenthDB-results[i-1].GainTenthDB) / 10
-		if gainStep > 0 && rise < 0.5*gainStep {
-			pick = &results[i-1]
-			break
-		}
-		pick = &results[i]
-	}
-	if pick == nil && len(results) > 0 {
-		pick = &results[0]
-	}
-	if pick == nil {
-		return GainResult{}, "no measurements"
-	}
-	return *pick, "no transmissions seen; noise-floor knee (verify with traffic)"
 }

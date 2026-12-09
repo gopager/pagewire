@@ -93,6 +93,10 @@ type Status struct {
 	GateOpen     bool
 	Signal       bool
 	FreqOffsetHz float64
+	// Clipping is the share of ADC samples at full scale in this block
+	// (0-1), so measurements can tell clipping during a transmission from
+	// clipping while the channel is idle.
+	Clipping float64
 }
 
 // Status returns the latest measurements. It is meant for attaching quality
