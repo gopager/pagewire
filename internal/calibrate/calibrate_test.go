@@ -137,8 +137,11 @@ func TestBurstClipping(t *testing.T) {
 			t.Errorf("burst at %s: clipping %.4f, want above 0.1", b.Start, b.Clipping)
 		}
 	}
-	if idle := obs.idleClipping(); idle > 0.001 {
-		t.Errorf("idle clipping %.4f, want about 0", idle)
+	// A block in which a burst starts too late to count as signal may still
+	// carry a few clipped samples; idle clipping must stay far below the
+	// bursts' own.
+	if idle := obs.idleClipping(); idle > bursts[0].Clipping/20 {
+		t.Errorf("idle clipping %.4f, want far below the burst's %.4f", idle, bursts[0].Clipping)
 	}
 	if all := ps.ClippingRatio(); all >= bursts[0].Clipping/2 {
 		t.Errorf("clipping over all blocks %.4f not diluted against burst %.4f", all, bursts[0].Clipping)

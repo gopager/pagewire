@@ -108,10 +108,12 @@ func (o *observer) Block(ch *pipeline.Channel, audio []float32, open bool) {
 	case !open && st.cur != nil:
 		o.closeBurst(st)
 	}
-	if !open {
+	// Idle means neither a transmission nor the edge of one in the block,
+	// for the clipping as for the noise floor.
+	if !open && !s.Signal {
 		o.idleClipSum += s.Clipping
 		o.idleBlocks++
-		if !s.Signal && st.blocks > warmupBlocks {
+		if st.blocks > warmupBlocks {
 			st.idle = append(st.idle, s.RSSIdBFS)
 		}
 	}
