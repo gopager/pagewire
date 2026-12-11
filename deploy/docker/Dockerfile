@@ -31,7 +31,7 @@ COPY --from=build /out/pagewire /pagewire
 # Runtime image. The process needs access to the USB device node
 # (--device /dev/bus/usb); file permissions on the host decide whether a
 # non-root user may open it, so the image does not force a user.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /etc/pagewire /var/lib/pagewire
 COPY --from=build /out/pagewire /usr/local/bin/pagewire
