@@ -16,7 +16,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y multimon-ng
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15
           # Built with the project's Go toolchain, so a linter binary built
